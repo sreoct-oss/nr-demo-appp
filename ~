@@ -1,0 +1,47 @@
+services:
+  app:
+    build: ./app
+    ports:
+      - "8000:8000"
+    environment:
+      NEW_RELIC_LICENSE_KEY: ${NEW_RELIC_LICENSE_KEY:?set NEW_RELIC_LICENSE_KEY in .env}
+      NEW_RELIC_APP_NAME: ${NEW_RELIC_APP_NAME:-nr-demo-app}
+      NEW_RELIC_DISTRIBUTED_TRACING_ENABLED: "true"
+      NEW_RELIC_APPLICATION_LOGGING_ENABLED: "true"
+      NEW_RELIC_APPLICATION_LOGGING_FORWARDING_ENABLED: "true"
+      NEW_RELIC_LOG: stdout
+      NEW_RELIC_LOG_LEVEL: info
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Generates steady traffic so data appears in New Relic within a minute or two
+  loadgen:
+    image: curlimages/curl:8.10.1
+    depends_on:
+      app:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -s http://app:8000/ > /dev/null
+          curl -s http://app:8000/work > /dev/null
+          [ $$((RANDOM % 5)) -eq 0 ] && curl -s http://app:8000/error > /dev/null
+          sleep 1
+        done
+
+  # Optional: docker compose --profile ingest run --rm ingest
+  ingest:
+    profiles: ["ingest"]
+    build: ../newrelic-ingest
+    environment:
+      NEW_RELIC_LICENSE_KEY: ${NEW_RELIC_LICENSE_KEY}
+      NEW_RELIC_ACCOUNT_ID: ${NEW_RELIC_ACCOUNT_ID:-}
+      NEW_RELIC_REGION: ${NEW_RELIC_REGION:-US}
+      NR_DATA_TYPE: ${NR_DATA_TYPE:-events}
+      NR_INPUT: /data/input.jsonl
+    volumes:
+      - ./data:/data:ro
